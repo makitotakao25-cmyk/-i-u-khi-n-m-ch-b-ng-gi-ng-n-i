@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>ESP32 MAX7219 Voice/Web Controller</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 880px;
+      margin: 30px auto;
+      padding: 20px;
+      background: #f5f5f5;
+    }
+
+    h1 {
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      color: #555;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      background: white;
+      padding: 18px;
+      margin-bottom: 16px;
+      border-radius: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    }
+
+    input, button, select {
+      font-size: 16px;
+      padding: 11px;
+      margin: 6px 0;
+      box-sizing: border-box;
+    }
+
+    input, select {
+      width: 100%;
+      border: 1px solid #bbb;
+      border-radius: 8px;
+    }
+
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 8px;
+      background: #222;
+      color: white;
+      cursor: pointer;
+    }
+
+    button:hover {
+      opacity: 0.88;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .row3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+    }
+
+    .danger {
+      background: #a80000;
+    }
+
+    .good {
+      background: #087a2a;
+    }
+
+    .warn {
+      background: #8a5a00;
+    }
+
+    #log {
+      background: #111;
+      color: #00ff66;
+      padding: 12px;
+      min-height: 130px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      overflow-x: auto;
+    }
+
+    code {
+      background: #eee;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+
+    .small {
+      font-size: 14px;
+      color: #555;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>ESP32 MAX7219 Controller</h1>
+  <div class="subtitle">Nhập / nói full lệnh → Web xử lý → MQTT → ESP32 → MAX7219</div>
+
+  <div class="card">
+    <h2>Trạng thái</h2>
+    <p id="status">Đang tải thư viện MQTT...</p>
+    <p class="small">Topic: <code>tung/esp32/max7219/cmd</code></p>
+  </div>
+
+  <div class="card">
+    <h2>Nhập lệnh</h2>
+    <input id="cmd" placeholder="Ví dụ: 5 + 3, giờ Nhật, ngày giờ Mỹ, nhiệt độ quận 1, giá đô, đếm ngược 60 giây">
+    <button class="good" onclick="handleCommand()">Gửi lệnh</button>
+    <button onclick="startVoice()">Nói lệnh</button>
+    <button class="warn" onclick="repeatLastCommand()">Gửi lại lệnh gần nhất</button>
+  </div>
+
+  <div class="card">
+    <h2>Dữ liệu nhập tay</h2>
+    <input id="directValue" placeholder="Ví dụ: 12345678, 32.5, 21.45.30, 27.04.26">
+    <button onclick="sendDirect()">Hiển thị dữ liệu này</button>
+  </div>
+
+  <div class="card">
+    <h2>Thời gian nhanh</h2>
+    <div class="row3">
+      <button onclick="startTimeMode('time', 'Asia/Ho_Chi_Minh')">Giờ VN</button>
+      <button onclick="startTimeMode('date', 'Asia/Ho_Chi_Minh')">Ngày VN</button>
+      <button onclick="startTimeMode('both', 'Asia/Ho_Chi_Minh')">Ngày + Giờ VN</button>
+    </div>
+    <div class="row3">
+      <button onclick="startTimeMode('time', 'Asia/Tokyo')">Giờ Nhật</button>
+      <button onclick="startTimeMode('time', 'America/New_York')">Giờ Mỹ</button>
+      <button onclick="startTimeMode('time', 'Europe/London')">Giờ Anh</button>
+    </div>
+    <button class="warn" onclick="stopLiveMode(); log('Đã dừng chế độ cập nhật liên tục.')">Dừng cập nhật giờ/ngày</button>
+  </div>
+
+  <div class="card">
+    <h2>Đếm / Timer</h2>
+    <div class="row">
+      <button onclick="sendMQTT('counter|')">Đếm tăng</button>
+      <button onclick="sendMQTT('timer|60')">Timer 60s</button>
+    </div>
+    <input id="timerInput" type="number" placeholder="Nhập số giây timer, ví dụ 90">
+    <button onclick="sendCustomTimer()">Chạy timer theo số giây</button>
+  </div>
+
+  <div class="card">
+    <h2>Countdown ngày thi</h2>
+    <input id="examDate" type="date">
+    <button onclick="sendExamCountdown()">Hiển thị số ngày còn lại</button>
+    <p class="small">Có thể nhập lệnh: <code>ngày thi 2026-05-03</code> hoặc <code>countdown 2026-05-03</code></p>
+  </div>
+
+  <div class="card">
+    <h2>Độ sáng LED</h2>
+    <input id="brightness" type="range" min="0" max="15" value="8" oninput="brightnessValue.innerText=this.value">
+    <p>Độ sáng: <span id="brightnessValue">8</span>/15</p>
+    <button onclick="sendBrightness()">Gửi độ sáng</button>
+  </div>
+
+  <div class="card">
+    <h2>Nút hệ thống</h2>
+    <div class="row">
+      <button onclick="sendMQTT('display|12345678')">Test số</button>
+      <button onclick="sendMQTT('display|21.45.30')">Test giờ</button>
+    </div>
+    <div class="row">
+      <button class="danger" onclick="sendMQTT('off|')">Tắt màn hình</button>
+      <button class="danger" onclick="confirmWifiReset()">Reset Wi-Fi ESP32</button>
+    </div>
+    <button class="good" onclick="runDemoMode()">Chạy demo presentation</button>
+  </div>
+
+  <div class="card">
+    <h2>Lệnh mẫu</h2>
+    <p class="small">
+      <code>5 + 3</code>, <code>5 cộng 3</code>, <code>20 - 7</code>, <code>12 nhân 4</code><br>
+      <code>giờ Nhật</code>, <code>ngày Mỹ</code>, <code>ngày giờ Anh</code>, <code>giờ Los Angeles</code><br>
+      <code>nhiệt độ Hà Nội</code>, <code>nhiệt độ quận 1</code>, <code>thời tiết Gò Vấp</code><br>
+      <code>giá đô</code>, <code>usd</code>, <code>euro</code>, <code>bitcoin</code>, <code>giá vàng 9999</code><br>
+      <code>đếm</code>, <code>đếm ngược 60 giây</code>, <code>tắt</code>, <code>12345678</code>
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div id="log">Web đã mở. Đang chuẩn bị MQTT...</div>
+  </div>
+
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <script>
+    // ================= MQTT CONFIG =================
+
+    const brokerUrl = "wss://b003cb1a1ac14ebe8b6e56c8c4e50f00.s1.eu.hivemq.cloud:8884/mqtt";
+    const topic = "tung/esp32/max7219/cmd";
+
+    let client = null;
+    let liveInterval = null;
+    let bothToggle = false;
+    let lastRawCommand = localStorage.getItem("lastCommand") || "";
+    let pendingUrlCommand = "";
+    if (lastRawCommand) {
+      setTimeout(() => {
+        document.getElementById("cmd").value = lastRawCommand;
+      }, 300);
+    }
+
+    function setStatus(text) {
+      document.getElementById("status").innerText = text;
+    }
+
+    function log(text) {
+      document.getElementById("log").innerText = text;
+      console.log(text);
+    }
+
+    function connectMQTT() {
+      if (typeof mqtt === "undefined") {
+        setStatus("Lỗi: chưa tải được thư viện MQTT");
+        log("Không tải được mqtt.min.js. Kiểm tra Internet hoặc CDN.");
+        return;
+      }
+
+      setStatus("Đang kết nối HiveMQ Cloud...");
+
+      client = mqtt.connect(brokerUrl, {
+        username: "esp32user",
+        password: "Tung280106",
+        clientId: "phone_web_" + Math.random().toString(16).substring(2, 10),
+        clean: true,
+        connectTimeout: 6000,
+        reconnectPeriod: 2000
+      });
+client.on("connect", function () {
+  setStatus("Đã kết nối HiveMQ Cloud");
+  log("MQTT connected\nTopic: " + topic);
+
+  runPendingUrlCommand();
+});
+      client.on("error", function (err) {
+        setStatus("Lỗi MQTT");
+        log("MQTT error: " + err.message);
+      });
+
+      client.on("reconnect", function () {
+        setStatus("Đang kết nối lại MQTT...");
+      });
+    }
+
+    function sendMQTT(message) {
+      if (!client || !client.connected) {
+        log("MQTT chưa kết nối. Đợi vài giây rồi thử lại.");
+        return;
+      }
+
+      client.publish(topic, message);
+      log("Đã gửi MQTT:\n" + message);
+    }
+
+    // ================= COMMON =================
+
+    function normalizeText(text) {
+      return String(text)
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .trim();
+    }
+
+    function saveLastCommand(raw) {
+      localStorage.setItem("lastCommand", raw);
+      lastRawCommand = raw;
+    }
+
+    function stopLiveMode() {
+      if (liveInterval) {
+        clearInterval(liveInterval);
+        liveInterval = null;
+      }
+    }
+
+    function repeatLastCommand() {
+      if (!lastRawCommand) {
+        log("Chưa có lệnh gần nhất.");
+        return;
+      }
+
+      document.getElementById("cmd").value = lastRawCommand;
+      handleCommand();
+    }
+
+    // Chỉ giữ ký tự ESP32 hiển thị tốt: số, dấu chấm, dấu trừ
+    function cleanDisplayValue(value) {
+      let s = String(value).trim().replace(/[^0-9.\-]/g, "");
+      if (!s) return "--------";
+      if (s.length > 8) s = s.slice(0, 8);
+      return s;
+    }
+
+    function formatValue(num) {
+      let n = Number(num);
+
+      if (!isFinite(n)) return "--------";
+
+      let s;
+
+      if (Number.isInteger(n)) {
+        s = String(n);
+      } else {
+        s = String(Number(n.toFixed(2)));
+      }
+
+      if (s.length > 8) {
+        s = Number(n).toPrecision(7);
+      }
+
+      if (s.length > 8) {
+        s = s.slice(0, 8);
+      }
+
+      return s;
+    }
+
+    // ================= TIME / DATE =================
+
+    function detectTimezone(text) {
+      const t = normalizeText(text);
+
+      const zones = [
+        { keys: ["viet nam", "vietnam", "vn", "ha noi", "sai gon", "ho chi minh"], tz: "Asia/Ho_Chi_Minh" },
+
+        { keys: ["nhat", "nhat ban", "japan", "jp", "tokyo"], tz: "Asia/Tokyo" },
+        { keys: ["han quoc", "korea", "south korea", "seoul"], tz: "Asia/Seoul" },
+        { keys: ["trung quoc", "china", "beijing", "bac kinh", "thuong hai", "shanghai"], tz: "Asia/Shanghai" },
+        { keys: ["singapore", "sing"], tz: "Asia/Singapore" },
+        { keys: ["thai lan", "thailand", "bangkok"], tz: "Asia/Bangkok" },
+        { keys: ["indonesia", "jakarta"], tz: "Asia/Jakarta" },
+        { keys: ["malaysia", "kuala lumpur"], tz: "Asia/Kuala_Lumpur" },
+        { keys: ["philippines", "manila"], tz: "Asia/Manila" },
+        { keys: ["an do", "india", "new delhi", "delhi"], tz: "Asia/Kolkata" },
+        { keys: ["dubai", "uae"], tz: "Asia/Dubai" },
+
+        { keys: ["anh", "uk", "england", "london"], tz: "Europe/London" },
+        { keys: ["phap", "france", "paris"], tz: "Europe/Paris" },
+        { keys: ["duc", "germany", "berlin"], tz: "Europe/Berlin" },
+        { keys: ["y", "italy", "rome"], tz: "Europe/Rome" },
+        { keys: ["tay ban nha", "spain", "madrid"], tz: "Europe/Madrid" },
+        { keys: ["ha lan", "netherlands", "amsterdam"], tz: "Europe/Amsterdam" },
+        { keys: ["nga", "russia", "moscow"], tz: "Europe/Moscow" },
+
+        { keys: ["my", "hoa ky", "usa", "us", "new york"], tz: "America/New_York" },
+        { keys: ["los angeles", "california", "la"], tz: "America/Los_Angeles" },
+        { keys: ["chicago"], tz: "America/Chicago" },
+        { keys: ["texas", "houston"], tz: "America/Chicago" },
+        { keys: ["canada", "toronto"], tz: "America/Toronto" },
+        { keys: ["vancouver"], tz: "America/Vancouver" },
+        { keys: ["brazil", "brasil", "sao paulo"], tz: "America/Sao_Paulo" },
+        { keys: ["mexico", "mexico city"], tz: "America/Mexico_City" },
+
+        { keys: ["uc", "australia", "sydney"], tz: "Australia/Sydney" },
+        { keys: ["melbourne"], tz: "Australia/Melbourne" },
+        { keys: ["perth"], tz: "Australia/Perth" },
+        { keys: ["new zealand", "auckland"], tz: "Pacific/Auckland" }
+      ];
+
+      for (const item of zones) {
+        for (const key of item.keys) {
+          if (t.includes(key)) return item.tz;
+        }
+      }
+
+      return "Asia/Ho_Chi_Minh";
+    }
+
+    function getTime(timeZone) {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).formatToParts(now);
+
+      const p = {};
+      parts.forEach(x => p[x.type] = x.value);
+
+      return `${p.hour}.${p.minute}.${p.second}`;
+    }
+
+    function getDate(timeZone) {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        day: "2-digit",
+        month: "2-digit",
+        year: "2-digit"
+      }).formatToParts(now);
+
+      const p = {};
+      parts.forEach(x => p[x.type] = x.value);
+
+      return `${p.day}.${p.month}.${p.year}`;
+    }
+
+    function startTimeMode(type, timeZone) {
+      stopLiveMode();
+
+      function update() {
+        if (type === "time") {
+          sendMQTT("display|" + getTime(timeZone));
+        } else if (type === "date") {
+          sendMQTT("display|" + getDate(timeZone));
+        } else {
+          bothToggle = !bothToggle;
+          const value = bothToggle ? getDate(timeZone) : getTime(timeZone);
+          sendMQTT("display|" + value);
+        }
+      }
+
+      update();
+
+      liveInterval = setInterval(update, type === "both" ? 2000 : 1000);
+    }
+
+    // ================= CALCULATOR =================
+
+    function isMathCommand(t) {
+      return (
+        t.includes("cong") ||
+        t.includes("tru") ||
+        t.includes("nhan") ||
+        t.includes("chia") ||
+        /[-]?[0-9]+(\.[0-9]+)?\s*[\+\-\*\/x:]\s*[-]?[0-9]+(\.[0-9]+)?/.test(t)
+      );
+    }
+
+    function calculateFromText(text) {
+      let expr = normalizeText(text);
+
+      expr = expr.replaceAll("tinh", "");
+      expr = expr.replaceAll("bang bao nhieu", "");
+      expr = expr.replaceAll("bang may", "");
+      expr = expr.replaceAll("ket qua", "");
+
+      expr = expr.replaceAll("cong", "+");
+      expr = expr.replaceAll("tru", "-");
+      expr = expr.replaceAll("nhan", "*");
+      expr = expr.replaceAll("chia", "/");
+
+      expr = expr.replace(/\bx\b/g, "*");
+      expr = expr.replaceAll(":", "/");
+
+      expr = expr.replace(/[^0-9+\-*/().]/g, "");
+
+      if (!expr) return "--------";
+
+      try {
+        const result = Function('"use strict"; return (' + expr + ')')();
+
+        if (!isFinite(result)) return "--------";
+
+        return formatValue(result);
+      } catch (e) {
+        return "--------";
+      }
+    }
+
+    // ================= WEATHER =================
+
+    function normalizePlace(place) {
+      const t = normalizeText(place);
+
+      const aliases = {
+        "quan 1": "District 1 Ho Chi Minh",
+        "q1": "District 1 Ho Chi Minh",
+        "quan mot": "District 1 Ho Chi Minh",
+        "go vap": "Go Vap Ho Chi Minh",
+        "thu duc": "Thu Duc Ho Chi Minh",
+        "binh thanh": "Binh Thanh Ho Chi Minh",
+        "tan binh": "Tan Binh Ho Chi Minh",
+        "phu nhuan": "Phu Nhuan Ho Chi Minh",
+        "nha be": "Nha Be Ho Chi Minh",
+        "ha noi": "Hanoi",
+        "sai gon": "Ho Chi Minh",
+        "ho chi minh": "Ho Chi Minh",
+        "da nang": "Da Nang",
+        "can tho": "Can Tho",
+        "nha trang": "Nha Trang",
+        "da lat": "Da Lat",
+        "hai phong": "Hai Phong",
+        "hue": "Hue"
+      };
+
+      return aliases[t] || place;
+    }
+
+    function extractWeatherPlace(text) {
+      let t = normalizeText(text);
+
+      t = t.replace(/nhiet do/g, "");
+      t = t.replace(/thoi tiet/g, "");
+      t = t.replace(/\b(tai|o|cua)\b/g, "");
+      t = t.trim();
+
+      if (!t) t = "Ho Chi Minh";
+
+      return normalizePlace(t);
+    }
+
+    async function getTemperatureByPlace(place) {
+      const geoUrl =
+        "https://geocoding-api.open-meteo.com/v1/search?name=" +
+        encodeURIComponent(place) +
+        "&count=1&language=vi&format=json";
+
+      const geoRes = await fetch(geoUrl);
+      const geoData = await geoRes.json();
+
+      if (!geoData.results || geoData.results.length === 0) {
+        throw new Error("Không tìm thấy khu vực");
+      }
+
+      const loc = geoData.results[0];
+
+      const weatherUrl =
+        "https://api.open-meteo.com/v1/forecast?latitude=" +
+        loc.latitude +
+        "&longitude=" +
+        loc.longitude +
+        "&current=temperature_2m&timezone=auto";
+
+      const weatherRes = await fetch(weatherUrl);
+      const weatherData = await weatherRes.json();
+
+      if (!weatherData.current || weatherData.current.temperature_2m === undefined) {
+        throw new Error("Không lấy được nhiệt độ");
+      }
+
+      return weatherData.current.temperature_2m;
+    }
+
+    async function handleWeather(raw) {
+      try {
+        const place = extractWeatherPlace(raw);
+        log("Đang lấy nhiệt độ: " + place);
+
+        const temp = await getTemperatureByPlace(place);
+        const value = formatValue(temp);
+
+        sendMQTT("display|" + value);
+      } catch (e) {
+        log("Lỗi thời tiết: " + e.message);
+        sendMQTT("error|");
+      }
+    }
+
+    // ================= FINANCE =================
+
+    async function getExchangeRate(base, target) {
+      const url = "https://open.er-api.com/v6/latest/" + encodeURIComponent(base);
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (!data || !data.rates || data.rates[target] === undefined) {
+        throw new Error("Không lấy được tỉ giá");
+      }
+
+      return data.rates[target];
+    }
+
+    async function getCryptoPrice(coinId, currency) {
+      const url =
+        "https://api.coingecko.com/api/v3/simple/price?ids=" +
+        encodeURIComponent(coinId) +
+        "&vs_currencies=" +
+        encodeURIComponent(currency);
+
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (!data[coinId] || data[coinId][currency] === undefined) {
+        throw new Error("Không lấy được giá crypto");
+      }
+
+      return data[coinId][currency];
+    }
+
+    function extractNumberFromText(raw) {
+      const match = String(raw).match(/[-]?[0-9]+(\.[0-9]+)?/);
+      return match ? match[0] : "";
+    }
+
+    async function handleFinance(raw) {
+      const t = normalizeText(raw);
+
+      try {
+        if (t.includes("bitcoin") || t.includes("btc")) {
+          log("Đang lấy giá Bitcoin USD...");
+          const price = await getCryptoPrice("bitcoin", "usd");
+          sendMQTT("display|" + formatValue(price));
+          return;
+        }
+
+        if (t.includes("ethereum") || t.includes("eth")) {
+          log("Đang lấy giá Ethereum USD...");
+          const price = await getCryptoPrice("ethereum", "usd");
+          sendMQTT("display|" + formatValue(price));
+          return;
+        }
+
+        if (t.includes("euro") || t.includes("eur")) {
+          log("Đang lấy tỉ giá EUR/VND...");
+          const rate = await getExchangeRate("EUR", "VND");
+          sendMQTT("display|" + formatValue(rate));
+          return;
+        }
+
+        if (t.includes("yen") || t.includes("jpy") || t.includes("nhat")) {
+          log("Đang lấy tỉ giá JPY/VND...");
+          const rate = await getExchangeRate("JPY", "VND");
+          sendMQTT("display|" + formatValue(rate));
+          return;
+        }
+
+        if (t.includes("do") || t.includes("usd") || t.includes("dollar")) {
+          log("Đang lấy tỉ giá USD/VND...");
+          const rate = await getExchangeRate("USD", "VND");
+          sendMQTT("display|" + formatValue(rate));
+          return;
+        }
+
+        if (t.includes("vang") || t.includes("gold")) {
+          const manual = extractNumberFromText(raw);
+
+          if (manual) {
+            sendMQTT("display|" + cleanDisplayValue(manual));
+          } else {
+            log("Giá vàng không có API ổn định trong bản demo. Nhập kiểu: giá vàng 9999");
+            sendMQTT("error|");
+          }
+
+          return;
+        }
+
+        sendMQTT("error|");
+      } catch (e) {
+        log("Lỗi tài chính: " + e.message);
+        sendMQTT("error|");
+      }
+    }
+
+    function isFinanceCommand(t) {
+      return (
+        t.includes("gia") ||
+        t.includes("tai chinh") ||
+        t.includes("usd") ||
+        t.includes("do") ||
+        t.includes("dollar") ||
+        t.includes("euro") ||
+        t.includes("eur") ||
+        t.includes("yen") ||
+        t.includes("jpy") ||
+        t.includes("bitcoin") ||
+        t.includes("btc") ||
+        t.includes("ethereum") ||
+        t.includes("eth") ||
+        t.includes("vang") ||
+        t.includes("gold")
+      );
+    }
+
+    // ================= COUNTDOWN =================
+
+    function calculateDaysLeft(dateString) {
+      const target = new Date(dateString + "T00:00:00");
+      const now = new Date();
+
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+
+      const diff = targetDay - today;
+      return Math.ceil(diff / (1000 * 60 * 60 * 24));
+    }
+
+    function sendExamCountdown() {
+      const dateString = document.getElementById("examDate").value;
+
+      if (!dateString) {
+        log("Chưa chọn ngày thi.");
+        return;
+      }
+
+      const days = calculateDaysLeft(dateString);
+      sendMQTT("display|" + formatValue(days));
+    }
+
+    function handleCountdownCommand(t) {
+      const match = t.match(/\d{4}-\d{2}-\d{2}/);
+
+      if (!match) return false;
+
+      const days = calculateDaysLeft(match[0]);
+      sendMQTT("display|" + formatValue(days));
+      return true;
+    }
+
+    // ================= BRIGHTNESS / DIRECT / DEMO =================
+
+    function sendBrightness() {
+      const level = document.getElementById("brightness").value;
+      sendMQTT("bright|" + level);
+    }
+
+    function sendCustomTimer() {
+      const seconds = Number(document.getElementById("timerInput").value || 60);
+      sendMQTT("timer|" + Math.max(1, Math.floor(seconds)));
+    }
+
+    function sendDirect() {
+      stopLiveMode();
+
+      const raw = document.getElementById("directValue").value;
+      const value = cleanDisplayValue(raw);
+
+      sendMQTT("display|" + value);
+    }
+
+    function confirmWifiReset() {
+      const ok = confirm("Reset Wi-Fi ESP32? Sau đó ESP32 sẽ mở lại mạng ESP32-MAX7219-SETUP.");
+      if (ok) {
+        sendMQTT("wifi|reset");
+      }
+    }
+
+    function delaySend(ms, message) {
+      setTimeout(() => sendMQTT(message), ms);
+    }
+
+    function runDemoMode() {
+      stopLiveMode();
+
+      log("Đang chạy demo presentation...");
+
+      delaySend(0, "display|12345678");
+      delaySend(2500, "display|" + getTime("Asia/Ho_Chi_Minh"));
+      delaySend(5000, "display|" + getDate("Asia/Ho_Chi_Minh"));
+      delaySend(7500, "display|" + calculateFromText("5 + 3"));
+      delaySend(10000, "timer|10");
+      delaySend(22000, "display|32.5");
+    }
+
+    // ================= MAIN COMMAND HANDLER =================
+
+    async function handleCommand() {
+      stopLiveMode();
+
+      const raw = document.getElementById("cmd").value;
+      const t = normalizeText(raw);
+
+      if (!t) {
+        log("Chưa nhập lệnh.");
+        return;
+      }
+
+      saveLastCommand(raw);
+
+      // 1. Tắt
+      if (t.includes("tat") || t.includes("off")) {
+        sendMQTT("off|");
+        return;
+      }
+
+      // 2. Reset Wi-Fi
+      if ((t.includes("wifi") || t.includes("wi-fi")) && t.includes("reset")) {
+        sendMQTT("wifi|reset");
+        return;
+      }
+
+      // 3. Demo
+      if (t.includes("demo") || t.includes("presentation")) {
+        runDemoMode();
+        return;
+      }
+
+      // 4. Độ sáng
+      if (t.includes("do sang") || t.includes("sang led") || t.includes("brightness")) {
+        const match = t.match(/\d+/);
+        const level = match ? Math.min(15, Math.max(0, Number(match[0]))) : 8;
+        sendMQTT("bright|" + level);
+        return;
+      }
+
+      // 5. Countdown ngày thi
+      if (t.includes("ngay thi") || t.includes("countdown")) {
+        if (handleCountdownCommand(t)) return;
+
+        const match = t.match(/\d+/);
+        if (match) {
+          sendMQTT("display|" + cleanDisplayValue(match[0]));
+          return;
+        }
+      }
+
+      // 6. Timer / đếm ngược
+      if (t.includes("dem nguoc") || t.includes("timer")) {
+        const match = t.match(/\d+/);
+        const seconds = match ? match[0] : "60";
+        sendMQTT("timer|" + seconds);
+        return;
+      }
+
+      // 7. Counter
+      if (t.includes("dem")) {
+        sendMQTT("counter|");
+        return;
+      }
+
+      // 8. Phép tính
+      if (isMathCommand(t)) {
+        const result = calculateFromText(raw);
+        sendMQTT("display|" + result);
+        return;
+      }
+
+      // 9. Thời tiết
+      if (t.includes("nhiet do") || t.includes("thoi tiet")) {
+        await handleWeather(raw);
+        return;
+      }
+
+      // 10. Tài chính
+      if (isFinanceCommand(t)) {
+        await handleFinance(raw);
+        return;
+      }
+
+      // 11. Thời gian / ngày
+      const hasNgay = t.includes("ngay") || t.includes("hom nay");
+      const hasGio = t.includes("gio") || t.includes("bay gio");
+
+      if (hasNgay || hasGio) {
+        const tz = detectTimezone(t);
+
+        if (hasNgay && hasGio) {
+          startTimeMode("both", tz);
+          return;
+        }
+
+        if (hasGio) {
+          startTimeMode("time", tz);
+          return;
+        }
+
+        if (hasNgay) {
+          startTimeMode("date", tz);
+          return;
+        }
+      }
+
+      // 12. Dữ liệu nhập tay / dữ liệu online đã có sẵn
+      const direct = cleanDisplayValue(raw);
+
+      if (direct !== "--------") {
+        sendMQTT("display|" + direct);
+      } else {
+        sendMQTT("error|");
+      }
+    }
+
+    // ================= VOICE =================
+
+    function startVoice() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (!SpeechRecognition) {
+        log("Trình duyệt không hỗ trợ nhận diện giọng nói. Dùng Chrome Android hoặc Chrome PC.");
+        return;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = "vi-VN";
+      recognition.interimResults = false;
+
+      recognition.onstart = function () {
+        log("Đang nghe...");
+      };
+
+      recognition.onresult = function (event) {
+        const text = event.results[0][0].transcript;
+        document.getElementById("cmd").value = text;
+        log("Đã nghe: " + text);
+        handleCommand();
+      };
+
+      recognition.onerror = function (event) {
+        log("Lỗi voice: " + event.error);
+      };
+
+      recognition.start();
+    }
+function readCommandFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const cmdFromUrl = params.get("cmd");
+
+  if (cmdFromUrl && cmdFromUrl.trim() !== "") {
+    pendingUrlCommand = cmdFromUrl.trim();
+
+    const input = document.getElementById("cmd");
+    if (input) {
+      input.value = pendingUrlCommand;
+    }
+
+    log("Nhận lệnh từ Automate:\n" + pendingUrlCommand);
+  }
+}
+
+function runPendingUrlCommand() {
+  if (pendingUrlCommand) {
+    const cmd = pendingUrlCommand;
+    pendingUrlCommand = "";
+
+    document.getElementById("cmd").value = cmd;
+
+    setTimeout(function () {
+      handleCommand();
+    }, 500);
+  }
+}
+  window.onload = function () {
+  readCommandFromUrl();
+  connectMQTT();
+};
+  </script>
+</body>
+</html>
